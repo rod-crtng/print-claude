@@ -24,12 +24,15 @@ Esc ou botão direito cancela. O ícone de quatro cantos verdes, ao lado do rel�
 
 O Ctrl+V cola o caminho, não a imagem. Para colar imagem em outros apps, continue com a sua ferramenta de print de sempre.
 
-## Mudar o atalho ou a pasta
+## Trocar o atalho
 
-Edite o `config.ini`, clique em **Sair** no ícone e abra o `PrintClaude.exe` de novo.
+Botão direito no ícone ao lado do relógio > **Trocar atalho...**, aperte a combinação que quiser e clique em Salvar. Vale na hora. Se outro programa já usa aquela combinação, a janela avisa.
+
+## Trocar a pasta
+
+Crie (ou edite) o arquivo `config.ini` ao lado do `PrintClaude.exe`, com a linha abaixo. Depois clique em **Sair** no ícone e abra o `PrintClaude.exe` de novo.
 
 ```
-atalho=Ctrl+Shift+X
 pasta=%USERPROFILE%\Downloads\PRINTS
 ```
 
@@ -40,8 +43,7 @@ git pull
 .\instalar.bat
 ```
 
-Se você mudou o `config.ini` e o `git pull` reclamar, rode `git stash`, `git pull` e `git stash pop`.
-
+Seu atalho e sua pasta continuam como você deixou.
 ## Remover
 
 Abra o `desinstalar.bat` e apague a pasta. Seus prints continuam onde estão.

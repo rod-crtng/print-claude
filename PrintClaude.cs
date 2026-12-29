@@ -14,13 +14,14 @@ using System.Threading;
 using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Print Claude")]
-[assembly: AssemblyVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.1.0.0")]
 
 static class Win
 {
     [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr v);
     [DllImport("user32.dll", SetLastError = true)] public static extern bool RegisterHotKey(IntPtr h, int id, uint mod, uint vk);
     [DllImport("user32.dll")] public static extern bool UnregisterHotKey(IntPtr h, int id);
+    [DllImport("user32.dll")] public static extern short GetKeyState(int vk);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
     [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr depois, int x, int y, int w, int hh, uint flags);
 }
@@ -32,11 +33,48 @@ class Config
     public uint Mod;
     public uint Tecla;
 
+    static string Arquivo { get { return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "config.ini"); } }
+
+    public static string Nome(uint mod, uint tecla)
+    {
+        string n;
+        Keys k = (Keys)tecla;
+        if (k == Keys.PageUp) n = "PageUp";
+        else if (k == Keys.PageDown) n = "PageDown";
+        else if (k == Keys.PrintScreen) n = "PrintScreen";
+        else if (k == Keys.Enter) n = "Enter";
+        else if (k >= Keys.D0 && k <= Keys.D9) n = ((char)tecla).ToString();
+        else n = k.ToString();
+        return ((mod & 8) != 0 ? "Win+" : "") + ((mod & 2) != 0 ? "Ctrl+" : "") +
+               ((mod & 1) != 0 ? "Alt+" : "") + ((mod & 4) != 0 ? "Shift+" : "") + n;
+    }
+
+    // devolve null se a combinação serve, ou o motivo da recusa
+    public static string Recusa(uint mod, uint tecla)
+    {
+        Keys k = (Keys)tecla;
+        bool sozinha = (k >= Keys.F1 && k <= Keys.F24) || k == Keys.PageUp || k == Keys.PageDown || k == Keys.PrintScreen
+            || k == Keys.Insert || k == Keys.Home || k == Keys.End || k == Keys.Pause || k == Keys.Scroll;
+        if ((mod & 11) == 0 && !sozinha) return "Junte Ctrl, Alt ou Win a essa tecla.";
+        if (mod == 2 && "ACSVXZ".IndexOf((char)tecla) >= 0) return "Essa combinação já serve para copiar, colar, salvar...";
+        if (mod == 1 && (k == Keys.F4 || k == Keys.Tab)) return "O Windows já usa essa combinação.";
+        return null;
+    }
+
+    public void GravarAtalho()
+    {
+        List<string> linhas = new List<string>();
+        if (File.Exists(Arquivo)) linhas.AddRange(File.ReadAllLines(Arquivo));
+        linhas.RemoveAll(delegate(string l) { return l.Split('=')[0].Trim().ToLowerInvariant() == "atalho"; });
+        linhas.Add("atalho=" + Atalho);
+        File.WriteAllLines(Arquivo, linhas.ToArray());
+    }
+
     public static Config Ler()
     {
         Config c = new Config();
         c.Pasta = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), @"Downloads\PRINTS");
-        string ini = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "config.ini");
+        string ini = Arquivo;
         if (File.Exists(ini))
         {
             foreach (string bruta in File.ReadAllLines(ini))
@@ -61,6 +99,7 @@ class Config
                 case "shift": c.Mod |= 4; break;
                 case "win": c.Mod |= 8; break;
                 default:
+                    if (p.Length == 1 && char.IsDigit(p[0])) p = "D" + p;
                     Keys t;
                     if (Enum.TryParse<Keys>(p, true, out t)) c.Tecla = (uint)t;
                     break;
@@ -250,8 +289,108 @@ class Aviso : Form
     }
 }
 
+// Janela "Trocar atalho": mostra a combinação apertada e só fecha se ela for aceita.
+class TrocaAtalho : Form
+{
+    readonly Label combinacao = new Label();
+    readonly Label recado = new Label();
+    readonly Button salvar = new Button();
+    readonly Func<uint, uint, string> aplicar;
+    uint mod, tecla;
+
+    public TrocaAtalho(uint mod, uint tecla, Func<uint, uint, string> aplicar)
+    {
+        this.mod = mod;
+        this.tecla = tecla;
+        this.aplicar = aplicar;
+        AutoScaleDimensions = new SizeF(96f, 96f);
+        AutoScaleMode = AutoScaleMode.Dpi;
+        Text = "Print Claude";
+        Font = new Font("Segoe UI", 10f);
+        BackColor = Color.White;
+        FormBorderStyle = FormBorderStyle.FixedDialog;
+        MaximizeBox = false;
+        MinimizeBox = false;
+        ShowIcon = false;
+        TopMost = true;
+        StartPosition = FormStartPosition.CenterScreen;
+        ClientSize = new Size(380, 206);
+
+        Label titulo = new Label();
+        titulo.Text = "Aperte a nova combinação de teclas";
+        titulo.SetBounds(20, 18, 340, 24);
+        combinacao.SetBounds(20, 48, 340, 54);
+        combinacao.TextAlign = ContentAlignment.MiddleCenter;
+        combinacao.Font = new Font("Segoe UI Semibold", 16f);
+        combinacao.BackColor = Color.FromArgb(242, 242, 247);
+        combinacao.Text = tecla == 0 ? "" : Config.Nome(mod, tecla);
+        recado.SetBounds(20, 108, 340, 40);
+        recado.ForeColor = Color.FromArgb(190, 40, 30);
+        salvar.Text = "Salvar";
+        salvar.SetBounds(164, 158, 94, 32);
+        salvar.Enabled = tecla != 0;
+        salvar.Click += delegate { Salvar(); };
+        Button cancelar = new Button();
+        cancelar.Text = "Cancelar";
+        cancelar.SetBounds(266, 158, 94, 32);
+        cancelar.DialogResult = DialogResult.Cancel;
+        Controls.AddRange(new Control[] { titulo, combinacao, recado, salvar, cancelar });
+        AcceptButton = salvar;
+        CancelButton = cancelar;
+    }
+
+    protected override void OnShown(EventArgs e)
+    {
+        base.OnShown(e);
+        Win.SetForegroundWindow(Handle);
+        Activate();
+        salvar.Focus();
+    }
+
+    void Salvar()
+    {
+        string erro = aplicar(mod, tecla);
+        if (erro == null) DialogResult = DialogResult.OK;
+        else recado.Text = erro;
+    }
+
+    void Receber(Keys k)
+    {
+        uint m = 0;
+        if ((ModifierKeys & Keys.Alt) != 0) m |= 1;
+        if ((ModifierKeys & Keys.Control) != 0) m |= 2;
+        if ((ModifierKeys & Keys.Shift) != 0) m |= 4;
+        if (Win.GetKeyState(0x5B) < 0 || Win.GetKeyState(0x5C) < 0) m |= 8;
+        mod = m;
+        tecla = (uint)k;
+        combinacao.Text = Config.Nome(mod, tecla);
+        string motivo = Config.Recusa(mod, tecla);
+        recado.Text = motivo ?? "";
+        salvar.Enabled = motivo == null;
+    }
+
+    protected override bool ProcessCmdKey(ref Message msg, Keys dados)
+    {
+        Keys k = dados & Keys.KeyCode;
+        bool semMod = (dados & Keys.Modifiers) == 0;
+        if (semMod && (k == Keys.Escape || k == Keys.Enter || k == Keys.Tab || k == Keys.Space))
+            return base.ProcessCmdKey(ref msg, dados);
+        if (k == Keys.ControlKey || k == Keys.ShiftKey || k == Keys.Menu || k == Keys.LWin || k == Keys.RWin) return true;
+        Receber(k);
+        return true;
+    }
+
+    // o PrintScreen só chega ao soltar a tecla
+    protected override bool ProcessKeyPreview(ref Message m)
+    {
+        if ((m.Msg == 0x101 || m.Msg == 0x105) && (Keys)(int)m.WParam == Keys.PrintScreen) { Receber(Keys.PrintScreen); return true; }
+        return base.ProcessKeyPreview(ref m);
+    }
+}
+
 class Principal : Form
 {
+    readonly ToolStripItem itemTirar;
     readonly Config cfg;
     readonly NotifyIcon icone;
     Aviso aviso;
@@ -262,7 +401,8 @@ class Principal : Form
         cfg = c;
         ShowInTaskbar = false;
         ContextMenuStrip menu = new ContextMenuStrip();
-        menu.Items.Add("Tirar print (" + cfg.Atalho + ")", null, delegate { Tirar(); });
+        itemTirar = menu.Items.Add("", null, delegate { Tirar(); });
+        menu.Items.Add("Trocar atalho...", null, delegate { TrocarAtalho(); });
         menu.Items.Add("Abrir pasta dos prints", null, delegate
         {
             Directory.CreateDirectory(cfg.Pasta);
@@ -272,15 +412,55 @@ class Principal : Form
         menu.Items.Add("Sair", null, delegate { Application.Exit(); });
         icone = new NotifyIcon();
         icone.Icon = Desenhar();
-        icone.Text = "Print Claude (" + cfg.Atalho + ")";
+        Rotular(true);
         icone.ContextMenuStrip = menu;
         icone.Visible = true;
         CreateHandle();
-        if (cfg.Tecla == 0 || !Win.RegisterHotKey(Handle, 1, cfg.Mod | 0x4000, cfg.Tecla))
+        if (!Registrar(cfg.Mod, cfg.Tecla))
         {
-            icone.Text = "Print Claude: atalho indisponível";
-            Avisar("O atalho " + cfg.Atalho + " não está disponível. Troque no config.ini e abra de novo.", true);
+            Rotular(false);
+            Avisar("O atalho " + cfg.Atalho + " não está disponível. Botão direito no ícone > Trocar atalho.", true);
         }
+    }
+
+    bool Registrar(uint mod, uint tecla)
+    {
+        return tecla != 0 && Win.RegisterHotKey(Handle, 1, mod | 0x4000, tecla);
+    }
+
+    void Rotular(bool ativo)
+    {
+        itemTirar.Text = "Tirar print" + (ativo ? " (" + cfg.Atalho + ")" : "");
+        icone.Text = ativo ? "Print Claude (" + cfg.Atalho + ")" : "Print Claude: atalho indisponível";
+    }
+
+    void TrocarAtalho()
+    {
+        if (ocupado) return;
+        ocupado = true;
+        FecharAviso();
+        // solta o atalho atual para a janela conseguir receber as teclas
+        Win.UnregisterHotKey(Handle, 1);
+        bool trocou = false;
+        try
+        {
+            using (TrocaAtalho t = new TrocaAtalho(cfg.Mod, cfg.Tecla, delegate(uint m, uint k)
+            {
+                if (!Registrar(m, k)) return "Outro programa ou o Windows já usa " + Config.Nome(m, k) + ". Tente outra.";
+                cfg.Mod = m;
+                cfg.Tecla = k;
+                cfg.Atalho = Config.Nome(m, k);
+                trocou = true;
+                return null;
+            })) t.ShowDialog();
+            if (IsDisposed) return;
+            if (!trocou) { Rotular(Registrar(cfg.Mod, cfg.Tecla)); return; }
+            Rotular(true);
+            cfg.GravarAtalho();
+            Avisar("Atalho novo: " + cfg.Atalho, false);
+        }
+        catch (Exception ex) { Avisar("O atalho vale só até fechar o programa, não foi gravado: " + ex.Message, true); }
+        finally { ocupado = false; }
     }
 
     protected override void SetVisibleCore(bool v) { base.SetVisibleCore(false); }

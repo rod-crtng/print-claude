@@ -25,4 +25,4 @@ $atalho.TargetPath = $exe
 $atalho.WorkingDirectory = $PSScriptRoot
 $atalho.Save()
 Start-Process $exe
-Write-Host 'Pronto! Aperte Alt+PageUp (ou o atalho do seu config.ini) e arraste o mouse.'
+Write-Host 'Pronto! Aperte Alt+PageUp (ou o atalho que você escolheu) e arraste o mouse.'
